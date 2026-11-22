@@ -18,6 +18,7 @@
 
 
 
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -1212,7 +1213,8 @@ function sfLine(l){
       UC.reset();for(const m of j.msg.moves)UC.make(m);
       let second=null;const i2=j.info[2];
       if(i2&&i2.pv&&i2.pv[0]){const m2=fromUci(i2.pv[0],lm);if(m2!=null&&m2!==best)second={move:m2,score:i2.score};}
-      out={id:j.msg.id,best,score:i1.score,depth:i1.depth,second,pv,sf:true};
+      const lines=[];for(const k of [1,2]){const it=j.info[k];if(it&&it.pv&&it.pv[0]){const mv=fromUci(it.pv[0],lm);if(mv!=null)lines.push({move:mv,score:it.score});}}
+      out={id:j.msg.id,best,score:i1.score,depth:i1.depth,second,pv,lines,sf:true};
     }
     j.res(out);sfPump();
   }
@@ -1220,9 +1222,9 @@ function sfLine(l){
 function sfPump(){
   if(!SF.ok||SF.job||!SF.q.length)return;
   const j=SF.q.shift();SF.job=j;j.info={};const m=j.msg;
-  SF.w.postMessage('setoption name MultiPV value '+(m.time2>0?2:1));
+  SF.w.postMessage('setoption name MultiPV value '+(m.time2>0||m.multi?2:1));
   SF.w.postMessage('position startpos'+(m.moves.length?' moves '+m.moves.map(toUci).join(' '):''));
-  SF.w.postMessage('go movetime '+Math.max(80,Math.round((m.time||500)+(m.time2||0)*0.5)));
+  SF.w.postMessage('go '+(m.depth?'depth '+m.depth+' ':'')+'movetime '+Math.max(80,Math.round((m.time||500)+(m.time2||0)*0.5))+(m.searchmoves!=null?' searchmoves '+[].concat(m.searchmoves).map(toUci).join(' '):''));
 }
 function callOwn(msg){return new Promise(res=>{if(worker){pend.set(msg.id,{res,msg});worker.postMessage(msg);}else runLocal(msg,res);});}
 function call(msg){
@@ -2020,7 +2022,7 @@ function ensureA(k){
   const key=g.moves.slice(0,k).join(',');
   return g.AP[k]=call({type:'analyze',moves:g.moves.slice(0,k),time:cfg.mode==='rev'?420:650,time2:lm.length>1?(cfg.mode==='rev'?180:300):0}).then(r=>{
     if(g!==G||g.moves.length<k||g.moves.slice(0,k).join(',')!==key)return null;
-    g.A[k]={best:r.best,score:r.score,second:r.second,pv:r.pv||[r.best]};
+    g.A[k]={best:r.best,score:r.score,second:r.second,pv:r.pv||[r.best],sf:!!r.sf};
     doneA(g,k);return g.A[k];
   });
 }
@@ -2048,7 +2050,19 @@ function classify(i){
   const a=g.A[i],b=g.A[i+1];if(!a||!b||a.terminal)return;
   const m=g.moves[i],inf=g.info[i];
   const rr=(cfg.mode==='rev'&&revRec&&revRec.mode==='cc'&&revRec.elo)?parseInt(revRec.elo[i&1],10)||0:0,kq=kFor(rr),W=x=>wpk(x,kq);
-  const sb=a.score,sm=-b.score,isBest=m===a.best||sm>=sb;
+  let sm=-b.score;
+  if(!b.terminal&&m!==a.best&&a.sf&&!SF.dead){
+    if(a.msv==null){
+      if(!a.msp)a.msp=call({type:'analyze',moves:g.moves.slice(0,i),time:1500,time2:0,depth:16,searchmoves:[a.best,m],multi:1}).then(r=>{
+        const L=(r&&r.lines)||[],lb=L.find(x=>x.move===a.best),lp=L.find(x=>x.move===m);
+        if(lb&&lp){a.msb=lb.score;a.msv=lp.score;}else a.msv=-b.score;
+        if(g===G&&g.A[i]===a){g.cls[i]=null;classify(i);if(i+1<g.moves.length&&g.cls[i+1]){g.cls[i+1]=null;classify(i+1);}render();}
+      });
+      return;
+    }
+    sm=a.msv;
+  }
+  const sb=(a.msb!=null&&m!==a.best)?a.msb:a.score,isBest=m===a.best||sm>=sb;
   const loss=isBest?0:Math.max(0,W(sb)-W(sm));
   let c=isBest?'best':loss<0.02?'excellent':loss<0.05?'good':loss<0.10?'inacc':loss<0.20?'mistake':'blunder';
   const missedMate=sb>MATE-200&&sm<MATE-200&&!isBest;
@@ -2059,6 +2073,7 @@ function classify(i){
   else if((isBest||loss<0.02)&&inf.sac&&W(sm)>=0.45&&(sm>MATE-200||!(a.second&&W(a.second.score)>=0.97)))c='brilliant';
   else if(m===a.best&&!b.terminal&&a.second&&inf.legalN>1&&!inf.recap&&inf.net<200&&W(sb)>=0.35&&W(sb)-W(a.second.score)>=0.12)c='great';
   const lossStd=isBest?0:Math.max(0,wp(sb)-wp(sm));
+  g.cls_sm=g.cls_sm||[];g.cls_sm[i]=sm;
   const acc=c==='book'?100:Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*lossStd)-3.1669));
   // text
   const len=g.moves.length;
@@ -2115,7 +2130,7 @@ function deepCheck(g,i){
   const pre=g.moves.slice(0,i),post=g.moves.slice(0,i+1),bTerm=g.A[i+1]&&g.A[i+1].terminal;
   Promise.all([call({type:'analyze',moves:pre,time:1800,time2:900}),bTerm?Promise.resolve(null):call({type:'analyze',moves:post,time:1800,time2:0})]).then(([ra,rb])=>{
     if(g!==G||g.moves.slice(0,i+1).join(',')!==key||!ra||ra.best==null)return;
-    g.A[i]={best:ra.best,score:ra.score,second:ra.second,pv:ra.pv||[ra.best]};
+    g.A[i]={best:ra.best,score:ra.score,second:ra.second,pv:ra.pv||[ra.best],sf:!!ra.sf};
     if(rb&&rb.best!=null)g.A[i+1]={best:rb.best,score:rb.score,second:rb.second,pv:rb.pv||[rb.best]};
     for(const j of [i-1,i,i+1])if(j>=0&&j<g.moves.length)g.cls[j]=null;
     for(const j of [i-1,i,i+1])if(j>=0&&j<g.moves.length)classify(j);
