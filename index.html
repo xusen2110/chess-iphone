@@ -21,6 +21,7 @@
 
 
 
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -2236,7 +2237,7 @@ function ensureA(k){
 }
 function doneA(g,k){if(k>0)classify(k-1);classify(k);render();anSaveSoon(g);}
 // ---- saved analysis: a finished review opens instantly next time
-const AN_V=3,AN_KEY='chess-coach-an';
+const AN_V=4,AN_KEY='chess-coach-an';
 let anT=null;
 function anAll(){try{return JSON.parse(localStorage.getItem(AN_KEY)||'{}')||{};}catch(e){return {};}}
 function anComplete(g){
@@ -2301,7 +2302,7 @@ function classify(i){
   const loss=isBest?0:Math.max(0,W(sb)-W(sm));
   let c=isBest?'best':loss<0.02?'excellent':loss<0.05?'good':loss<0.10?'inacc':loss<0.20?'mistake':'blunder';
   const missedMate=sb>MATE-200&&sm<MATE-200&&!isBest;
-  if(missedMate&&(c==='excellent'))c='good';
+  if(missedMate&&c==='excellent'&&W(sm)<0.97)c='good';
   const prev=i>0?g.cls[i-1]:null;
   if((c==='mistake'||c==='blunder')&&prev&&['inacc','mistake','blunder','miss'].indexOf(prev.c)>=0&&W(sb)>=0.55)c='miss';
   if(inf.book&&loss<0.10)c='book';
@@ -2330,7 +2331,7 @@ function classify(i){
     case 'brilliant':t=(sm>MATE-200?'Блестяще! Жертва '+PN.gen[inf.sacT||inf.piece]+' ведёт к мату.':'Блестяще! Жертва '+PN.gen[inf.sacT||inf.piece]+' работает: принять её без потерь нельзя.');break;
     case 'great':t=pick(['Единственный сильный ход в позиции, остальные заметно хуже.','Вы нашли единственный ход, который держит позицию.','Сильно! Любой другой ход был бы заметно хуже.']);break;
     case 'best':t=bestText(i,m,inf,b);break;
-    case 'excellent':t=pick(['Отличный ход.','Очень хорошо.','Почти идеально.','Крепкий ход.'])+' '+pick(['Движок выбрал бы '+bestSan+', разница минимальна.','Чуть-чуть точнее было '+bestSan+'.','Первый выбор движка — '+bestSan+', но ваш ход не хуже.']);break;
+    case 'excellent':t=missedMate?'Отличный ход, партия выиграна. Чуть быстрее был мат в '+mateN(sb)+': '+bestSan+'.':pick(['Отличный ход.','Очень хорошо.','Почти идеально.','Крепкий ход.'])+' '+pick(['Движок выбрал бы '+bestSan+', разница минимальна.','Чуть-чуть точнее было '+bestSan+'.','Первый выбор движка — '+bestSan+', но ваш ход не хуже.']);break;
     case 'good':t=missedMate?'Позиция выиграна, но здесь был мат в '+mateN(sb)+': '+bestSan+'.':pick(['Хороший ход.','Неплохо.','Нормальный ход.','Годится.'])+' '+pick(['Чуть точнее ','Немного сильнее ','Ещё лучше было '])+bestSan+'.';break;
     case 'inacc':t=pick(['Неточность.','Не самый точный ход.','Можно было точнее.','Небольшая неточность.'])+' '+pick(['Сильнее ','Лучше было ','Точнее '])+bestSan+'.'+reason;break;
     case 'mistake':t=pick(['Ошибка.','Это ошибка.','Так играть не стоило.','Неудачный ход.'])+' '+pick(['Правильно ','Нужно было ','Лучше '])+bestSan+'.'+reason;break;
