@@ -20,6 +20,7 @@
 
 
 
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -1308,36 +1309,50 @@ try{
   worker.onerror=()=>{worker=null;for(const p of pend.values())runLocal(p.msg,p.res);pend.clear();};
 }catch(err){worker=null;}
 // ---- Stockfish 10 (WebAssembly, GPL) for analysis; falls back to the built-in engine if it cannot start
-const SF={w:null,ok:false,dead:false,q:[],job:null,info:{}};
+const SF={w:null,ok:false,dead:false,q:[],job:null,info:{},ws:[]};
+const SF_N=Math.max(1,Math.min(3,Math.floor((navigator.hardwareConcurrency||2)/2)));
 const UC=ChessCore();
 function sqIdx(s){return (s.charCodeAt(1)-49)*16+(s.charCodeAt(0)-97);}
 function toUci(m){const n=q=>'abcdefgh'[q&7]+((q>>4)+1),pr=(m>>14)&7;return n(m&127)+n((m>>7)&127)+(pr?' pnbrq'[pr]:'');}
 function fromUci(u,lm){if(!u||u.length<4)return null;const f=sqIdx(u.slice(0,2)),t=sqIdx(u.slice(2,4)),pr=u[4]?' pnbrq'.indexOf(u[4]):0;return lm.find(m=>(m&127)===f&&((m>>7)&127)===t&&((m>>14)&7)===pr)||null;}
 function sfScore(kind,v){v=+v;if(kind==='cp')return v;if(v>0)return MATE-(2*v-1);return -(MATE-2*Math.abs(v));}
 function sfFail(){
-  if(SF.dead)return;SF.dead=true;SF.ok=false;clearTimeout(SF.t);
-  try{SF.w&&SF.w.terminate();}catch(e){}
-  const q=SF.q.splice(0);if(SF.job)q.unshift(SF.job);SF.job=null;
+  if(SF.dead)return;SF.dead=true;SF.ok=false;
+  const q=SF.q.splice(0);
+  for(const W of SF.ws){clearTimeout(W.t);try{W.w.terminate();}catch(e){}if(W.job)q.unshift(W.job);W.job=null;}
+  SF.job=null;
   for(const j of q)callOwn(j.msg).then(j.res);
+}
+function sfDrop(W){
+  // one extra worker failed: drop it, keep the others
+  clearTimeout(W.t);try{W.w.terminate();}catch(e){}
+  const i=SF.ws.indexOf(W);if(i>=0)SF.ws.splice(i,1);
+  if(W.job){SF.q.unshift(W.job);W.job=null;}
+  if(!SF.ws.length)sfFail();else sfPump();
 }
 function sfInit(){
   try{
     const el=document.getElementById('sfsrc');if(!el||!window.WebAssembly){sfFail();return;}
-    SF.w=new Worker(URL.createObjectURL(new Blob([el.textContent],{type:'text/javascript'})));
-    SF.w.onmessage=e=>sfLine(String(e.data));
-    SF.w.onerror=()=>sfFail();
-    SF.w.postMessage('uci');
-    SF.t=setTimeout(()=>{if(!SF.ok)sfFail();},9000);
-  }catch(e){sfFail();}
+    const url=URL.createObjectURL(new Blob([el.textContent],{type:'text/javascript'}));
+    for(let n=0;n<SF_N;n++){
+      const W={w:new Worker(url),ok:false,job:null,main:n===0};
+      W.w.onmessage=e=>sfLine(W,String(e.data));
+      W.w.onerror=()=>{if(W.main&&!W.ok)sfFail();else sfDrop(W);};
+      W.w.postMessage('uci');
+      W.t=setTimeout(()=>{if(!W.ok){if(W.main&&!SF.ws.some(x=>x.ok))sfFail();else sfDrop(W);}},9000);
+      SF.ws.push(W);
+      if(n===0)SF.w=W.w;
+    }
+  }catch(e){if(!SF.ws.length)sfFail();}
 }
-function sfLine(l){
-  if(!SF.ok){if(l==='uciok'){SF.ok=true;clearTimeout(SF.t);SF.w.postMessage('setoption name Hash value 32');SF.w.postMessage('isready');sfPump();}return;}
-  const j=SF.job;if(!j)return;
+function sfLine(W,l){
+  if(!W.ok){if(l==='uciok'){W.ok=true;SF.ok=true;clearTimeout(W.t);W.w.postMessage('setoption name Hash value '+(W.main?32:16));W.w.postMessage('isready');sfPump();}return;}
+  const j=W.job;if(!j)return;
   if(l.startsWith('info ')&&l.indexOf(' pv ')>0&&l.indexOf('bound')<0){
     const mp=/ multipv (\d+)/.exec(l),sc=/ score (cp|mate) (-?\d+)/.exec(l),pv=/ pv (.+)$/.exec(l),dp=/ depth (\d+)/.exec(l);
     if(sc&&pv)j.info[mp?+mp[1]:1]={score:sfScore(sc[1],sc[2]),pv:pv[1].trim().split(/\s+/),depth:dp?+dp[1]:0};
   }else if(l.startsWith('bestmove')){
-    SF.job=null;
+    W.job=null;SF.job=SF.ws.find(x=>x.job)?SF.ws.find(x=>x.job).job:null;
     UC.reset();for(const m of j.msg.moves)UC.make(m);
     const lm=UC.legalMoves(),bm=l.split(/\s+/)[1];let out;
     if(!lm.length||bm==='(none)')out={id:j.msg.id,none:true};
@@ -1356,11 +1371,14 @@ function sfLine(l){
   }
 }
 function sfPump(){
-  if(!SF.ok||SF.job||!SF.q.length)return;
-  const j=SF.q.shift();SF.job=j;j.info={};const m=j.msg;
-  SF.w.postMessage('setoption name MultiPV value '+(m.time2>0||m.multi?2:1));
-  SF.w.postMessage('position startpos'+(m.moves.length?' moves '+m.moves.map(toUci).join(' '):''));
-  SF.w.postMessage('go '+(m.depth?'depth '+m.depth+' ':'')+'movetime '+Math.max(80,Math.round((m.time||500)+(m.time2||0)*0.5))+(m.searchmoves!=null?' searchmoves '+[].concat(m.searchmoves).map(toUci).join(' '):''));
+  for(const W of SF.ws){
+    if(!SF.q.length)return;
+    if(!W.ok||W.job)continue;
+    const j=SF.q.shift();W.job=j;SF.job=j;j.info={};const m=j.msg;
+    W.w.postMessage('setoption name MultiPV value '+(m.time2>0||m.multi?2:1));
+    W.w.postMessage('position startpos'+(m.moves.length?' moves '+m.moves.map(toUci).join(' '):''));
+    W.w.postMessage('go '+(m.depth?'depth '+m.depth+' ':'')+'movetime '+Math.max(80,Math.round((m.time||500)+(m.time2||0)*0.5))+(m.searchmoves!=null?' searchmoves '+[].concat(m.searchmoves).map(toUci).join(' '):''));
+  }
 }
 function callOwn(msg){return new Promise(res=>{if(worker){pend.set(msg.id,{res,msg});worker.postMessage(msg);}else runLocal(msg,res);});}
 function call(msg){
@@ -1858,25 +1876,34 @@ function importPgn(text,user){
 function ccTcText(tc){const m=/^(\d+)(?:\+(\d+))?$/.exec(String(tc||''));if(!m)return /^1\//.test(tc||'')?'по переписке':'';const mn=+m[1]/60;return (mn>=1?Math.round(mn):(+m[1])+' с')+(mn>=1?' мин':'')+(m[2]&&+m[2]?' + '+m[2]+' с':'');}
 let ccList=[];
 async function ccFetchJson(url){const r=await fetch(url,{headers:{Accept:'application/json'}});if(r.status===404)throw new Error('404');if(!r.ok)throw new Error('http '+r.status);return r.json();}
-async function ccLoad(){
-  const user=$('ccUser').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g,'');
-  if(!user){$('ccState').textContent='Введите имя пользователя Chess.com.';return;}
-  me.ccUser=user;saveMe();
-  $('ccState').textContent='Загружаю партии…';$('ccList').innerHTML='';$('btnCcLoad').disabled=true;
-  try{
-    const ar=await ccFetchJson('https://api.chess.com/pub/player/'+user+'/games/archives');
-    const urls=(ar.archives||[]).slice(-3).reverse();let games=[];
-    for(const u of urls){const d=await ccFetchJson(u);games=games.concat((d.games||[]).filter(g=>g.rules==='chess'&&g.pgn));if(games.length>=30)break;}
-    games.sort((a,b)=>(b.end_time||0)-(a.end_time||0));ccList=games.slice(0,40);
-    if(!ccList.length){$('ccState').textContent='Партий за последние месяцы не найдено.';return;}
-    $('ccState').textContent='Последние партии игрока '+user+'. Нажмите на партию, чтобы разобрать её.';
+function ccShow(list,user,old){
+  ccList=list;
+  if(!ccList.length){$('ccState').textContent='Партий за последние месяцы не найдено.';return;}
+    $('ccState').textContent=(old?'Обновляю список… ':'')+'Последние партии игрока '+user+'. Нажмите на партию, чтобы разобрать её.';
     $('ccList').innerHTML=ccList.map((g,i)=>{
       const meW=String(g.white&&g.white.username||'').toLowerCase()===user,mine=meW?g.white:g.black,opp=meW?g.black:g.white,r=mine&&mine.result;
       const rs=r==='win'?'w':['agreed','repetition','stalemate','insufficient','50move','timevsinsufficient'].indexOf(r)>=0?'d':'l';
       const d=new Date((g.end_time||0)*1000),dd=('0'+d.getDate()).slice(-2)+'.'+('0'+(d.getMonth()+1)).slice(-2);
       return '<button class="hrow" type="button" data-cc="'+i+'"><span class="r '+rs+'">'+(rs==='w'?'Победа':rs==='l'?'Поражение':'Ничья')+'</span><span class="nm">'+esc(opp&&opp.username||'?')+(opp&&opp.rating?' ('+opp.rating+')':'')+'<small>'+dd+' · '+(meW?'белыми':'чёрными')+' · '+esc(ccTcText(g.time_control))+'</small></span><span class="go">Разбор ›</span></button>';
     }).join('');
+}
+async function ccLoad(quiet){
+  const user=$('ccUser').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g,'');
+  if(!user){$('ccState').textContent='Введите имя пользователя Chess.com.';return;}
+  me.ccUser=user;saveMe();
+  const had=quiet&&ccList&&ccList.length;
+  if(!had){$('ccState').textContent='Загружаю партии…';$('ccList').innerHTML='';}else $('ccState').textContent='Обновляю список…';
+  $('btnCcLoad').disabled=true;
+  try{
+    const ar=await ccFetchJson('https://api.chess.com/pub/player/'+user+'/games/archives');
+    const urls=(ar.archives||[]).slice(-3).reverse();let games=[];
+    const ds=await Promise.all(urls.map(u=>ccFetchJson(u).catch(()=>({games:[]}))));
+    for(const d of ds)games=games.concat((d.games||[]).filter(g=>g.rules==='chess'&&g.pgn));
+    games.sort((a,b)=>(b.end_time||0)-(a.end_time||0));ccList=games.slice(0,40);
+    try{localStorage.setItem('chess-coach-cclist',JSON.stringify({user,t:Date.now(),games:ccList.map(g=>({pgn:g.pgn,end_time:g.end_time,time_control:g.time_control,white:g.white&&{username:g.white.username,rating:g.white.rating,result:g.white.result},black:g.black&&{username:g.black.username,rating:g.black.rating,result:g.black.result}}))}));}catch(e){}
+    ccShow(ccList,user);
   }catch(e){
+    if(had){$('ccState').textContent='Показан сохранённый список: обновить не удалось.';return;}
     $('ccState').textContent=String(e&&e.message)==='404'?'Игрок «'+user+'» на Chess.com не найден. Проверьте имя.':(IN_CLAUDE?'Внутри Claude загрузка из интернета не работает. Откройте приложение (APK, программу или сайт) или вставьте PGN ниже.':'Не удалось загрузить партии. Проверьте интернет или вставьте PGN ниже.');
   }finally{$('btnCcLoad').disabled=false;}
 }
@@ -1886,7 +1913,8 @@ function ccOpen(text,user){
   openHist(r.rec.sid);
 }
 function setupImportUI(){
-  PAGE_INIT.import=()=>{if(!$('ccUser').value)$('ccUser').value=me.ccUser||'';};
+  PAGE_INIT.import=()=>{if(!$('ccUser').value)$('ccUser').value=me.ccUser||'';
+    if(!$('ccList').innerHTML&&me.ccUser&&!IN_CLAUDE){let c=null;try{c=JSON.parse(localStorage.getItem('chess-coach-cclist')||'null');}catch(e){}if(c&&c.user===me.ccUser&&Array.isArray(c.games)&&c.games.length)ccShow(c.games,c.user,true);ccLoad(true);}};
   $('hImport').onclick=()=>{$('ccState').textContent='';$('ccList').innerHTML='';setView('import');};
   $('btnCcClose').onclick=()=>setView('home');
   $('btnCcLoad').onclick=ccLoad;
@@ -1996,7 +2024,8 @@ function openHist(sid,noPush){
   else if(!G.over)G.over=(rec.end&&rec.end.t)?{t:rec.end.t,w:rec.end.w}:{t:'agree'};
   cfg.mode='rev';revRec=rec;view=G.moves.length;sel=null;hintStage=0;promoMoves=null;clearMarks();stopSay();
   try{localStorage.setItem('chess-coach-rev',String(rec.sid));}catch(e){}
-  setView('game',noPush);ensureAll();
+  const cached=anLoad(G);
+  setView('game',noPush);if(!cached)ensureAll();else render();
 }
 let preview=null,restoring=false,sandbox=null,premove=null,preSel=null;
 let stats={games:[]};
@@ -2205,7 +2234,34 @@ function ensureA(k){
     doneA(g,k);return g.A[k];
   });
 }
-function doneA(g,k){if(k>0)classify(k-1);classify(k);render();}
+function doneA(g,k){if(k>0)classify(k-1);classify(k);render();anSaveSoon(g);}
+// ---- saved analysis: a finished review opens instantly next time
+const AN_V=3,AN_KEY='chess-coach-an';
+let anT=null;
+function anAll(){try{return JSON.parse(localStorage.getItem(AN_KEY)||'{}')||{};}catch(e){return {};}}
+function anComplete(g){
+  const n=g.moves.length;if(!n||!g.over)return false;
+  for(let k=0;k<=n;k++){const a=g.A[k];if(!a)return false;}
+  for(let i=0;i<n;i++){const a=g.A[i];if(a.terminal)continue;if(!g.cls[i])return false;if(a.msp&&a.msv==null)return false;}
+  return true;
+}
+function anSaveSoon(g){
+  if(!g||g!==G||!g.over||cfg.mode==='puz'||cfg.mode==='2p')return;
+  clearTimeout(anT);anT=setTimeout(()=>{
+    if(g!==G||!anComplete(g))return;
+    const sid=String(g.sid||'');if(!sid)return;
+    const A=g.A.map(a=>a&&(a.terminal?{terminal:true,score:a.score}:{best:a.best,score:a.score,second:a.second||null,pv:(a.pv||[]).slice(0,8),sf:!!a.sf,msv:a.msv==null?undefined:a.msv,msb:a.msb==null?undefined:a.msb}));
+    const all=anAll();all[sid]={v:AN_V,t:Date.now(),n:g.moves.length,mv:g.moves.join(','),A,cls:g.cls,deep:g.deep||null};
+    const ks=Object.keys(all).sort((x,y)=>all[y].t-all[x].t);for(const k of ks.slice(60))delete all[k];
+    for(let tries=0;tries<3;tries++){try{localStorage.setItem(AN_KEY,JSON.stringify(all));break;}catch(e){const r=Object.keys(all).sort((x,y)=>all[x].t-all[y].t);if(r.length<2)break;for(const k of r.slice(0,Math.ceil(r.length/3)))delete all[k];}}
+  },700);
+}
+function anLoad(g){
+  const e=anAll()[String(g.sid||'')];
+  if(!e||e.v!==AN_V||e.n!==g.moves.length||e.mv!==g.moves.join(',')||!Array.isArray(e.A)||e.A.length!==g.moves.length+1)return false;
+  g.A=e.A.slice();g.AP=g.A.map(a=>Promise.resolve(a));g.cls=Array.isArray(e.cls)?e.cls.slice():[];g.deep=e.deep||null;
+  return true;
+}
 async function afterMove(){
   const g=G,rev=g.rev,k=g.moves.length;
   const trainer=cfg.mode==='coach'&&!g.over&&(k&1)!==g.human;
@@ -2418,7 +2474,7 @@ function arrowSvg(m,col){
     '<polygon stroke="none" points="'+(x2-ux*.05)+','+(y2-uy*.05)+' '+(ex+px*.22)+','+(ey+py*.22)+' '+(ex-px*.22)+','+(ey-py*.22)+'"/></g>';
 }
 function badge(c){return '<u style="background:var(--'+c+')">'+CL[c].s+'</u>';}
-function render(){
+function render(){if(G&&G.over)anSaveSoon(G);
   const g=G,len=g.moves.length,v=view,rev=revealed();
   setPos(v);
   const exm=sandbox?sandbox.moves:(cfg.mode==='puz'&&puzS&&puzS.tryM!=null&&v===len)?[puzS.tryM]:(preview&&v===preview.base?preview.moves.slice(0,preview.idx):[]);for(const xm of exm)C.make(xm);
