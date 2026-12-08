@@ -24,6 +24,7 @@
 
 
 
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -2357,7 +2358,7 @@ window.addEventListener('pagehide',()=>{try{saveGame();}catch(e){}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){try{saveGame();}catch(e){}}});
 function ensureAll(){
   for(let k=0;k<=G.moves.length;k++)ensureA(k);
-  if(G.over)for(let i=0;i<G.moves.length;i++){const c=G.cls[i],inf=G.info[i];if(c&&inf&&inf.sac&&c.c!=='brilliant'&&c.c!=='book'&&c.loss<0.15&&!(G.deep&&G.deep[i])){G.deep=G.deep||{};deepCheck(G,i);}}
+  if(G.over)for(let i=0;i<G.moves.length;i++){const c=G.cls[i],inf=G.info[i];if(c&&inf&&inf.sac&&c.c!=='book'&&(c.c==='brilliant'||c.loss<0.15)&&!(G.deep&&G.deep[i])){G.deep=G.deep||{};deepCheck(G,i);}}
 }
 function restoreGame(){
   let sv=null;try{sv=JSON.parse(localStorage.getItem('chess-coach-game')||'null');}catch(e){}
@@ -2483,13 +2484,14 @@ function ensureA(k){
 }
 function doneA(g,k){if(k>0)classify(k-1);classify(k);render();anSaveSoon(g);}
 // ---- saved analysis: a finished review opens instantly next time
-const AN_V=5,AN_KEY='chess-coach-an';
+const AN_V=6,AN_KEY='chess-coach-an';
 let anT=null;
 function anAll(){try{return JSON.parse(localStorage.getItem(AN_KEY)||'{}')||{};}catch(e){return {};}}
 function anComplete(g){
   const n=g.moves.length;if(!n||!g.over)return false;
   for(let k=0;k<=n;k++){const a=g.A[k];if(!a)return false;}
   for(let i=0;i<n;i++){const a=g.A[i];if(a.terminal)continue;if(!g.cls[i])return false;if(a.msp&&a.msv==null)return false;}
+  if(g.deepPend>0)return false;
   return true;
 }
 function anSaveSoon(g){
@@ -2535,7 +2537,7 @@ function classify(i){
   let sm=-b.score;
   if(!b.terminal&&m!==a.best&&a.sf&&!SF.dead){
     if(a.msv==null){
-      if(!a.msp)a.msp=call({type:'analyze',moves:g.moves.slice(0,i),time:1500,time2:0,depth:16,searchmoves:[a.best,m],multi:1}).then(r=>{
+      if(!a.msp)a.msp=call({type:'analyze',moves:g.moves.slice(0,i),time:(g.info[i]&&g.info[i].sac)?4500:1500,time2:0,depth:(g.info[i]&&g.info[i].sac)?18:16,searchmoves:[a.best,m],multi:1}).then(r=>{
         const L=(r&&r.lines)||[],lb=L.find(x=>x.move===a.best),lp=L.find(x=>x.move===m);
         if(lb&&lp){a.msb=lb.score;a.msv=lp.score;}else a.msv=-b.score;
         if(g===G&&g.A[i]===a){g.cls[i]=null;classify(i);if(i+1<g.moves.length&&g.cls[i+1]){g.cls[i+1]=null;classify(i+1);}render();}
@@ -2552,7 +2554,7 @@ function classify(i){
   const prev=i>0?g.cls[i-1]:null;
   if((c==='mistake'||c==='blunder')&&prev&&['inacc','mistake','blunder','miss'].indexOf(prev.c)>=0&&W(sb)>=0.55)c='miss';
   if(inf.book&&loss<0.10)c='book';
-  else if((isBest||loss<0.02)&&inf.sac&&W(sm)>=0.45&&(sm>MATE-200||!(a.second&&W(a.second.score)>=0.97)))c='brilliant';
+  else if((isBest||loss<0.02)&&inf.sac&&W(sm)>=0.45&&(b.terminal||W(sb)-W(-b.score)<0.10)&&(sm>MATE-200||!(a.second&&W(a.second.score)>=0.97)))c='brilliant';
   else if(m===a.best&&!b.terminal&&a.second&&inf.legalN>1&&!inf.recap&&inf.net<200&&W(sb)>=0.35&&W(sb)-W(a.second.score)>=0.12)c='great';
   const lossStd=isBest?0:Math.max(0,wp(sb)-wp(sm));
   g.cls_sm=g.cls_sm||[];g.cls_sm[i]=sm;
@@ -2585,7 +2587,7 @@ function classify(i){
     default:t=(missedMate?'Здесь был мат в '+mateN(sb)+': '+bestSan+'.':pick(['Зевок.','Грубая ошибка.','Ох, это зевок.','Серьёзный просмотр.'])+' '+pick(['Нужно было ','Правильно было ',(W(sb)<0.45?'Спасало ':'Сильнее было ')])+bestSan+'.')+reason;
   }
   g.cls[i]={c,loss,acc,text:t,best:a.best};
-  if(inf.sac&&c!=='brilliant'&&c!=='book'&&loss<0.15&&(cfg.mode==='rev'||cfg.mode==='2p'||g.over)&&!(g.deep||(g.deep={}))[i])deepCheck(g,i);
+  if(inf.sac&&c!=='book'&&(c==='brilliant'||loss<0.15)&&(cfg.mode==='rev'||cfg.mode==='2p'||g.over)&&!(g.deep||(g.deep={}))[i])deepCheck(g,i);
   puzRecord(i,c,a);
   if(cfg.mode!=='net'&&revealed()&&view===len&&i>=len-2&&i===len-1-((cfg.mode==='coach'&&(i&1)!==g.human)?0:0)){
     if(cfg.mode==='2p'||(i&1)===g.human)say(t+(g.over?' '+resultText():''));
@@ -2607,13 +2609,15 @@ function bestText(i,m,inf,b){
   return pick(['Лучший ход в позиции.','Точно в цель.','Именно так сыграл бы движок.','Сильно сыграно.','Первый выбор движка, так держать.','Отлично, сильнее хода здесь нет.','В самую точку.']);
 }
 function deepCheck(g,i){
-  g.deep[i]=true;
+  g.deep[i]=true;g.deepPend=(g.deepPend||0)+1;
   const key=g.moves.slice(0,i+1).join(',');
   const pre=g.moves.slice(0,i),post=g.moves.slice(0,i+1),bTerm=g.A[i+1]&&g.A[i+1].terminal;
   Promise.all([call({type:'analyze',moves:pre,time:1800,time2:900}),bTerm?Promise.resolve(null):call({type:'analyze',moves:post,time:1800,time2:0})]).then(([ra,rb])=>{
+    g.deepPend--;
     if(g!==G||g.moves.slice(0,i+1).join(',')!==key||!ra||ra.best==null)return;
     g.A[i]={best:ra.best,score:ra.score,second:ra.second,pv:ra.pv||[ra.best],sf:!!ra.sf};
-    if(rb&&rb.best!=null)g.A[i+1]={best:rb.best,score:rb.score,second:rb.second,pv:rb.pv||[rb.best]};
+    if(rb&&rb.best!=null)g.A[i+1]={best:rb.best,score:rb.score,second:rb.second,pv:rb.pv||[rb.best],sf:!!rb.sf};
+    g.deepOk=g.deepOk||{};g.deepOk[i]=true;
     for(const j of [i-1,i,i+1])if(j>=0&&j<g.moves.length)g.cls[j]=null;
     for(const j of [i-1,i,i+1])if(j>=0&&j<g.moves.length)classify(j);
     render();
