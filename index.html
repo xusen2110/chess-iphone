@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Шахматный тренер</title>
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-180.png">
@@ -11,6 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Шахматы">
 <meta name="theme-color" content="#171c26">
+
 
 
 
@@ -470,9 +471,15 @@ body[data-view="openings"] #opsheet{display:block}
 @media (max-width:899px){#tabs [data-go="friends"]{display:none}}
 
 .sq.thr::after{content:"";position:absolute;inset:3px;border-radius:50%;box-shadow:inset 0 0 0 3px rgba(226,72,62,.85);pointer-events:none}
-.warnl{color:#ffd0cb}
+.warnl{color:#ffb4ab;font-size:13.5px;line-height:1.35;margin:6px 0 0}
 #fAssist small{color:var(--mute);font-size:12.5px;line-height:1.3}
 .thrl{color:#ffb4ab;font-size:13.5px;margin:6px 0 0}
+
+/* no accidental zoom or page bounce */
+html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior:none}
+body{overscroll-behavior:none}
+button,.sq,.btn,a{touch-action:manipulation}
+input,select,textarea{font-size:16px!important}
 </style>
 </head>
 <body>
@@ -2479,7 +2486,7 @@ function undo(){
   g.redo=g.moves.slice(len).concat(g.over?[]:g.redo);
   g.moves.length=len;g.sans.length=len;g.keys.length=len;g.info.length=len;g.cls.length=len;
   g.A.length=Math.min(g.A.length,len+1);g.AP.length=Math.min(g.AP.length,len+1);
-  g.over=null;g.warn=null;g.rev++;g.thinking=false;clearMarks();sel=null;hintStage=0;promoMoves=null;view=len;
+  g.over=null;g.note=null;g.rev++;g.thinking=false;clearMarks();sel=null;hintStage=0;promoMoves=null;view=len;
   setPos(len);
   if(cfg.mode==='2p'&&cfg.autoflip)g.flip=C.side()===1;
   render();saveGame();afterMove();
@@ -2534,11 +2541,7 @@ async function afterMove(){
   const g=G,rev=g.rev,k=g.moves.length;
   const trainer=cfg.mode==='coach'&&!g.over&&(k&1)!==g.human;
   if(trainer){g.thinking=true;render();}
-  if(trainer&&assistOn()&&k>0&&g.assistOk!==k){
-    const w=await assistCheck(g,k);
-    if(g!==G||g.rev!==rev)return;
-    if(w){g.thinking=false;g.warn=w;snd('check');say(w.say);render();return;}
-  }
+  if(trainer&&assistOn()&&k>0){g.note=null;assistCheck(g,k).then(w=>{if(w&&g===G&&g.moves[k-1]===w.m&&g.moves.length<=k+1&&!g.over){g.note=w;render();}});}
   const a=await ensureA(k);
   if(g!==G||g.rev!==rev)return;
   if(!trainer||!a||a.terminal){g.thinking=false;return;}
@@ -2554,13 +2557,14 @@ async function afterMove(){
 
 // ---- trainer's helper: warn before a mistake
 async function assistCheck(g,k){
-  const rev=g.rev,pre=await ensureA(k-1);if(g!==G||g.rev!==rev)return null;
-  const a=await ensureA(k);if(g!==G||g.rev!==rev)return null;
+  const m0=g.moves[k-1],same=()=>g===G&&g.moves.length>=k&&g.moves[k-1]===m0;
+  const pre=await ensureA(k-1);if(!same())return null;
+  const a=await ensureA(k);if(!same())return null;
   if(!pre||pre.terminal||!a||a.terminal||pre.best==null)return null;
   const m=g.moves[k-1];if(m===pre.best)return null;
   let sb=pre.score,sm=-a.score;
   const r=await call({type:'analyze',moves:g.moves.slice(0,k-1),time:900,time2:0,depth:14,searchmoves:[pre.best,m],multi:1});
-  if(g!==G||g.rev!==rev)return null;
+  if(!same())return null;
   const L=(r&&r.lines)||[],lb=L.find(x=>x.move===pre.best),lp=L.find(x=>x.move===m);
   if(lb&&lp){sb=lb.score;sm=lp.score;}
   const loss=Math.max(0,wp(sb)-wp(sm));
@@ -2570,10 +2574,11 @@ async function assistCheck(g,k){
   setPos(g.moves.length);
   const big=loss>=0.25;
   let why='';
-  if(mn<=-200&&mt>=2&&mt<=5)why='Ваш'+(mt===4?'у ладью':mt===5?'его ферзя':'его '+PN.acc[mt])+' можно забрать почти даром. ';
-  else if(hg.abs>=250&&hg.t)why='После него соперник может забрать '+PN.acc[hg.t]+'. ';
-  else if(sm<-(MATE-200))why='После него соперник ставит мат. ';
-  const t=(big?'Осторожно! Ход '+mySan+' — серьёзная ошибка. ':'Ход '+mySan+' — ошибка. ')+why+(rep?'Соперник может ответить '+rep+'. ':'')+'Вернуть ход и подумать ещё?';
+  if(mn<=-200&&mt>=2&&mt<=5)why=PN.acc[mt]+' можно забрать почти даром.';
+  else if(hg.abs>=250&&hg.t)why='соперник может забрать '+PN.acc[hg.t]+'.';
+  else if(sm<-(MATE-200))why='соперник может поставить мат.';
+  else why=rep?'у соперника появляется сильный ответ '+rep+'.':'позиция заметно ухудшается.';
+  const t=mySan+' — '+(big?'серьёзная ошибка':'ошибка')+': '+why+' Можно нажать «Отменить».';
   return {k,m,reply:a.best,loss,txt:t,say:(big?'Осторожно! ':'')+'Это ошибка. Вернуть ход?'};
 }
 
@@ -2785,7 +2790,7 @@ function render(){if(G&&G.over)anSaveSoon(G);
   const targets=new Set();
   if(can&&sel!=null)for(const m of C.legalMoves())if((m&127)===sel)targets.add((m>>7)&127);
   const aLive=g.A[len];
-  const asOn=assistOn()&&v===len&&!preview,thr=(asOn&&can&&!g.warn)?C.threats():[],thrSq=new Set(thr.map(x=>x.sq));
+  const asOn=assistOn()&&v===len&&!preview,thr=(asOn&&can)?C.threats():[],thrSq=new Set(thr.map(x=>x.sq));
   const hintM=(!sandbox&&v===len&&(rev||asOn)&&hintStage>0&&aLive&&aLive.best!=null&&can)?aLive.best:null;
   const c=v>0&&rev&&!preview&&!sandbox?g.cls[v-1]:null;
   let h='';
@@ -2851,7 +2856,6 @@ function render(){if(G&&G.over)anSaveSoon(G);
   let ar='';
   if(hintM!=null&&hintStage>=2)ar+=arrowSvg(hintM,'#f2b33d');
   if(c&&v>0&&c.best!=null&&c.best!==g.moves[v-1]&&['inacc','mistake','miss','blunder','good'].includes(c.c)&&(v<len||g.over||cfg.mode==='2p')&&!(cfg.mode==='net'&&!g.over))ar+=arrowSvg(c.best,'#6bbf4b');
-  if(g.warn&&v===len&&g.warn.reply!=null)ar+=arrowSvg(g.warn.reply,'#e0483e');
   if(cfg.mode==='opn'&&opS&&opS.state!=='done'&&v===len&&len<opS.mv.length&&(opS.mode==='learn'||(opS.hint>=2&&(len&1)===opS.col)))ar+=arrowSvg(opS.mv[len],'#6bbf4b');
   if(cfg.mode==='puz'&&puzS&&puzS.state==='shown'&&v===len)ar+=arrowSvg(puzS.cur.best,'#6bbf4b');
   for(const m of marks.ar)ar+=arrowSvg(m,'#e8502e');
@@ -2864,12 +2868,13 @@ function render(){if(G&&G.over)anSaveSoon(G);
   if(promoMoves){pr.hidden=false;pr.innerHTML=promoMoves.map((m,i)=>'<button type="button" data-i="'+i+'" aria-label="Превращение">'+pieceSvg(((m>>14)&7)|(turn<<3))+'</button>').join('');}
   else pr.hidden=true;
   renderCoach(v,len,rev,aLive);
-  if(thr.length&&!g.warn&&cfg.mode==='coach'){const nm=thr.slice(0,2).map(x=>PN.acc[x.t].replace(/у$/,'а').replace(/ю$/,'ь')+' на '+C.sqName(x.sq));const el=document.createElement('p');el.className='thrl';el.textContent='⚠ Под боем: '+thr.slice(0,2).map(x=>({1:'пешка',2:'конь',3:'слон',4:'ладья',5:'ферзь'}[x.t])+' '+C.sqName(x.sq)).join(', ');$('coach').appendChild(el);}
+  if(g.note&&v===len&&cfg.mode==='coach'&&!g.over&&g.moves[g.note.k-1]===g.note.m&&len<=g.note.k+1){const el=document.createElement('p');el.className='warnl';el.textContent='⚠ '+g.note.txt;$('coach').appendChild(el);}
+  if(thr.length&&cfg.mode==='coach'){const nm=thr.slice(0,2).map(x=>PN.acc[x.t].replace(/у$/,'а').replace(/ю$/,'ь')+' на '+C.sqName(x.sq));const el=document.createElement('p');el.className='thrl';el.textContent='⚠ Под боем: '+thr.slice(0,2).map(x=>({1:'пешка',2:'конь',3:'слон',4:'ладья',5:'ферзь'}[x.t])+' '+C.sqName(x.sq)).join(', ');$('coach').appendChild(el);}
   renderMoves(v,len,rev);
   renderSummary();
   const op=v>0?openingAt(v-1):'';
   $('opening').innerHTML=op?'Дебют: <b>'+op+'</b>':(v===0?'Начальная позиция. Белые начинают.':'');
-  $('btnHint').disabled=!!sandbox||(!can&&!preview)||!(rev||assistOn())||hintBusy||!!g.warn;
+  $('btnHint').disabled=!!sandbox||(!can&&!preview)||!(rev||assistOn())||hintBusy;
   if(cfg.mode==='net'&&!g.over)$('btnHint').disabled=true;
   $('btnHint').lastElementChild.textContent=preview?'Вернуться':hintBusy?'Считаю…':hintStage===2?'Что дальше?':hintStage===1?'Показать ход':'Подсказка';
   const arm=Date.now()-resignArm<3000;$('btnResign').lastElementChild.textContent=arm?'Точно?':'Сдаться';$('btnResign').classList.toggle('warn',arm);$('btnResign').disabled=!!sandbox||!!g.over||!len;
@@ -2962,7 +2967,6 @@ function verdict(i,who){
 function renderCoach(v,len,rev,aLive){
   const g=G;let h='';
   if(cfg.mode==='opn'&&opS){$('coach').innerHTML=opCoach(v,len);return;}
-  if(g.warn&&v===len&&cfg.mode==='coach'&&!g.over){$('coach').innerHTML='<div class="lab">Помощник тренера</div><p class="hintl warnl">'+g.warn.txt+'</p><div class="row"><button class="btn primary" type="button" data-assist="undo">Вернуть ход</button><button class="btn" type="button" data-assist="go">Играть дальше</button></div>';return;}
   if(cfg.mode==='puz'&&puzS){
     const st=puzS.state,n=puzS.idx+1,tot=puzS.order.length;
     let t=st==='right'?'<p class="hintl">Верно! Нажмите «Следующая».</p>':st==='wrong'?'<p class="hintl">Это не лучший ход. Попробуйте ещё.</p>':st==='busy'?'<p class="sub">Проверяю ход…</p>':st==='shown'?'<p class="hintl">Ответ: '+puzS.bestSan+'.</p>':'';
@@ -3145,7 +3149,6 @@ $('btnHint').onclick=hint;
 $('btnUndo').onclick=undo;
 $('btnFlip').onclick=()=>{G.flip=!G.flip;render();saveGame();};
 $('btnResign').onclick=resign;
-$('coach').addEventListener('click',e=>{const ab=e.target.closest('[data-assist]');if(ab){const g=G;if(!g.warn)return;const w=g.warn;g.warn=null;stopSay();if(ab.dataset.assist==='undo'){undo();}else{g.assistOk=w.k;afterMove();render();}return;}});
 $('coach').addEventListener('click',e=>{
   const lb=e.target.closest('[data-line]');if(lb){startLine(lb.dataset.line);return;}
   const pj=e.target.closest('[data-pvj]');if(pj&&preview&&preview.kind==='line'){clearTimeout(preview.timer);const j=+pj.dataset.pvj;animMoves=j===preview.idx?mvAnim(preview.moves[j]):null;preview.idx=j+1;render();return;}
@@ -3270,6 +3273,12 @@ let r0=location.hash;if(!r0||r0==='#'){try{r0='#'+(localStorage.getItem('chess-c
 route(r0,true);document.body.dataset.ready='1';
 })();
 </script>
+<script>(function(){
+  var stop=function(e){e.preventDefault();};
+  ['gesturestart','gesturechange','gestureend'].forEach(function(t){document.addEventListener(t,stop,{passive:false});});
+  document.addEventListener('touchmove',function(e){if(e.touches&&e.touches.length>1)e.preventDefault();},{passive:false});
+  document.addEventListener('wheel',function(e){if(e.ctrlKey)e.preventDefault();},{passive:false});
+})();</script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(function(){});}</script>
 </body>
 </html>
