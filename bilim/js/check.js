@@ -1,0 +1,118 @@
+/* Typical mistakes of Russian speakers: works without a network, for speech and for writing.
+   [pattern, correction (string or function), explanation] */
+(() => {
+const B = window.B;
+const NUM = '(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?';
+const DAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?', MON = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
+const V3 = 'like go want need work live know think love have play study speak eat drink read write come make take get see look feel help say tell give use find start watch listen cook drive buy pay teach learn sleep travel visit walk'.split(' ');
+const s3 = v => v === 'have' ? 'has' : v === 'go' ? 'goes' : /(?:s|x|ch|sh|o)$/.test(v) ? v + 'es' : /[^aeiou]y$/.test(v) ? v.slice(0, -1) + 'ies' : v + 's';
+const cap = (m, r) => m[0] === m[0].toUpperCase() && !/^I\b/.test(m) ? r[0].toUpperCase() + r.slice(1) : r;
+const R = [
+  [/\bi (from)\b/gi, "I'm from", 'Нужен глагол be: I am from…'],
+  [/\b(he|she|it) (from)\b/gi, (m, p) => `${p} is from`, 'Нужен глагол be: he is from…'],
+  [/\b(they|we|you) (from)\b/gi, (m, p) => `${p} are from`, 'Нужен глагол be: they are from…'],
+  [/\bi am agree\b|\bi'm agree\b/gi, 'I agree', 'Agree уже глагол, am перед ним не нужен.'],
+  [/\b(he|she) is agree\b/gi, (m, p) => `${p} agrees`, 'Agree уже глагол, is перед ним не нужен.'],
+  [/\bi am not agree\b|\bi'm not agree\b/gi, "I don't agree", 'Agree уже глагол: I don’t agree.'],
+  [new RegExp(`\\bi have (${NUM}) years?(?: old)?\\b`, 'gi'), (m, n) => `I am ${n} years old`, 'О возрасте говорят с be: I am … years old.'],
+  [new RegExp(`\\b(he|she) (?:has|have) (${NUM}) years?(?: old)?\\b`, 'gi'), (m, p, n) => `${p} is ${n} years old`, 'О возрасте говорят с be: he is … years old.'],
+  [new RegExp(`\\bi am (${NUM}) years(?! old)\\b`, 'gi'), (m, n) => `I am ${n} years old`, 'Полная форма: … years old, или просто I am ' + 'twenty.'],
+  [/\bi very (like|love|want|enjoy)\b/gi, (m, v) => `I really ${v}`, 'Very не ставят перед глаголом: I really like… или I like it very much.'],
+  [/\b(he|she|it) (don't|do not)\b/gi, (m, p) => `${p} doesn't`, 'С he, she, it нужно doesn’t.'],
+  [new RegExp(`\\b(he|she) (${V3.join('|')})\\b(?! (?:to )?\\?)`, 'g'), (m, p, v) => `${p} ${s3(v)}`, 'С he и she к глаголу добавляем -s.'],
+  [/\b(doesn't|does not|didn't|did not) (goes|likes|has|wants|works|lives|knows|needs|went|liked|had|wanted|worked|knew|saw|came|did)\b/gi, (m, a, v) => `${a} ${({ goes: 'go', has: 'have', went: 'go', had: 'have', knew: 'know', saw: 'see', came: 'come', did: 'do', liked: 'like', lives: 'live', likes: 'like' })[v.toLowerCase()] || v.replace(/(?:s|ed)$/, '')}`, 'После doesn’t и didn’t глагол стоит в начальной форме.'],
+  [/\b(they|we|you|people) (was)\b/gi, (m, p) => `${p} were`, 'С they, we, you и people говорят were.'],
+  [/\bpeople (is|has|was)\b/gi, (m, v) => `people ${{ is: 'are', has: 'have', was: 'were' }[v.toLowerCase()]}`, 'People значит «люди», это множественное число.'],
+  [/\b(must|can|could|should|may|might) to (\w+)/gi, (m, a, v) => `${a} ${v}`, 'После модальных глаголов to не ставят.'],
+  [/\bi can to\b/gi, 'I can', 'После can частица to не нужна.'],
+  [/\blisten (music|the music|songs|podcasts|radio|the radio|english|him|her|me|you)\b/gi, (m, x) => `listen to ${x}`, 'Listen всегда с to: listen to music.'],
+  [/\bwait (me|you|him|her|us|them)\b/gi, (m, x) => `wait for ${x}`, 'Ждать кого-то: wait for.'],
+  [/\bgo(es)? to home\b/gi, (m, e) => `go${e || ''} home`, 'Домой: go home, без to.'],
+  [/\bwent to home\b/gi, 'went home', 'Домой: go home, без to.'],
+  [/\b(came?|comes|coming) to home\b/gi, (m, v) => `${v} home`, 'Домой: come home, без to.'],
+  [/\bmore (better|worse|easier|bigger|cheaper|faster|stronger|older|younger|happier|nicer|taller|smaller|harder)\b/gi, (m, a) => a, 'Better, bigger и другие уже значат «более», more не нужно.'],
+  [/\bmost (best|biggest|easiest|fastest|oldest|worst)\b/gi, (m, a) => a, 'Best, biggest уже превосходная степень, most не нужно.'],
+  [/\b(much|very) more good\b|\bmore good\b/gi, 'better', 'Good, better, the best.'],
+  [/\bmore bad\b/gi, 'worse', 'Bad, worse, the worst.'],
+  [/\binformations\b/gi, 'information', 'Information неисчисляемое, без -s.'],
+  [/\badvices\b/gi, 'advice', 'Advice неисчисляемое: some advice, a piece of advice.'],
+  [/\bknowledges\b/gi, 'knowledge', 'Knowledge неисчисляемое, без -s.'],
+  [/\bpeoples\b/gi, 'people', 'People уже значит «люди».'],
+  [/\bchilds\b|\bchildrens\b/gi, 'children', 'Дети: children.'],
+  [/\bmoneys\b/gi, 'money', 'Money неисчисляемое.'],
+  [/\bhomeworks\b/gi, 'homework', 'Homework неисчисляемое.'],
+  [/\b(a|an) (information|advice|news|work|homework|money|furniture|weather)\b(?! (?:day|book|station|experience|colleague))/gi, (m, a, n) => n === 'work' ? 'a job' : `some ${n}`, 'Это слово неисчисляемое, артикль a не нужен.'],
+  [/\bmake (?:my |the )?homework\b/gi, 'do my homework', 'Делать домашнюю работу: do homework.'],
+  [/\b(make|do) sports?\b/gi, 'do sport', 'Заниматься спортом: do sport.'],
+  [/\b(make|do) (?:a )?photos?\b/gi, 'take a photo', 'Фотографировать: take a photo.'],
+  [/\bdo (?:a )?mistakes?\b/gi, 'make a mistake', 'Ошибаться: make a mistake.'],
+  [/\bmake (?:a )?party\b/gi, 'have a party', 'Устроить вечеринку: have a party.'],
+  [/\b(depends?|depended) (from|of)\b/gi, (m, v) => `${v} on`, 'Зависеть от: depend on.'],
+  [/\baccording to me\b/gi, 'in my opinion', 'О своём мнении: in my opinion или I think.'],
+  [/\bon my opinion\b|\bby my opinion\b/gi, 'in my opinion', 'По моему мнению: in my opinion.'],
+  [/\bfrom my point of view\b/gi, null, ''],
+  [/\bmarried with\b/gi, 'married to', 'Женат на, замужем за: married to.'],
+  [/\b(good|bad) in (english|math|maths|sport|sports|football|cooking|chess|physics|dancing|singing|drawing)\b/gi, (m, a, b) => `${a} at ${b}`, 'Хорош в чём-то: good at.'],
+  [/\b(arrive[ds]?) to\b/gi, (m, v) => `${v} in`, 'Прибыть в город: arrive in, в место: arrive at.'],
+  [/\bdiscuss about\b/gi, 'discuss', 'Discuss уже значит «обсуждать о», about не нужно.'],
+  [/\bexplain (me|him|her|us|them)\b/gi, (m, p) => `explain to ${p}`, 'Объяснить кому-то: explain to.'],
+  [/\bsaid (me|him|her|us|them)\b/gi, (m, p) => `told ${p}`, 'Сказать кому-то: tell me, told me.'],
+  [/\bsay (me|him|her|us|them)\b/gi, (m, p) => `tell ${p}`, 'Сказать кому-то: tell.'],
+  [/\banswer to (me|you|him|her|my|your|the question)\b/gi, (m, p) => `answer ${p}`, 'Ответить кому-то: answer, без to.'],
+  [/\benter (to|in|into) (the|a|my) (room|house|university|building|class)\b/gi, (m, a, b, c) => `enter ${b} ${c}`, 'Enter без предлога.'],
+  [/\bif (i|you|he|she|it|we|they) will\b/gi, (m, p) => `if ${p}`, 'После if о будущем говорят в настоящем времени.'],
+  [/\bwhen (i|you|he|she|it|we|they) will (?=\w)/gi, (m, p) => `when ${p} `, 'После when о будущем говорят в настоящем времени.'],
+  [new RegExp(`\\bin (${DAY})\\b`, 'gi'), (m, d) => `on ${d}`, 'С днями недели: on Monday.'],
+  [new RegExp(`\\bon (${MON})\\b(?! \\d)`, 'gi'), (m, d) => `in ${d}`, 'С месяцами: in May.'],
+  [/\bat (the )?morning\b/gi, 'in the morning', 'Утром: in the morning.'], [/\bat (the )?evening\b/gi, 'in the evening', 'Вечером: in the evening.'], [/\bin the night\b|\bin night\b/gi, 'at night', 'Ночью: at night.'],
+  [/\bin (the )?(next|last|this) (week|month|year|summer|winter|monday|weekend)\b/gi, (m, a, b, c) => `${b} ${c}`, 'С next, last, this предлог не нужен.'],
+  [/\bon (the )?(next|last) (week|month|year)\b/gi, (m, a, b, c) => `${b} ${c}`, 'С next и last предлог не нужен.'],
+  [/\bin (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) o'?clock\b/gi, (m, h) => `at ${h} o'clock`, 'О времени: at five o’clock.'],
+  [new RegExp(`\\bsince (${NUM}|a|many|several|few) (years?|months?|days?|weeks?|hours?)\\b`, 'gi'), (m, n, u) => `for ${n} ${u}`, 'О длительности: for two years. Since говорят о моменте начала.'],
+  [/\bi (live|work|study|learn) (here|there|in \w+|at \w+|english) (since|for)\b/gi, (m, v, w, f) => `I have ${({ live: 'lived', work: 'worked', study: 'studied', learn: 'learned' })[v.toLowerCase()]} ${w} ${f}`, 'Началось в прошлом и продолжается: I have lived…'],
+  [/\benough (good|big|old|tall|strong|rich|young|warm|smart|fast|clever|close)\b/gi, (m, a) => `${a} enough`, 'Enough стоит после прилагательного.'],
+  [/\btoo much (expensive|big|hot|cold|difficult|hard|small|far|late|old|young|tired|long|easy|busy)\b/gi, (m, a) => `too ${a}`, 'С прилагательным: too expensive.'],
+  [/\bi feel myself (good|well|bad|fine|happy|tired)\b/gi, (m, a) => `I feel ${a}`, 'Чувствовать себя: I feel good, без myself.'],
+  [/\bhow to say\b(?=[^.?!]*\?|\s*\w+\s*$)/gi, 'how do you say', 'Вопрос: How do you say…?'],
+  [/\bwhat means ([a-z ]+)/gi, (m, w) => `what does ${w.trim()} mean`, 'Вопрос: What does … mean?'],
+  [/\bhow (it|this) (is )?called\b/gi, 'what is it called', 'Как это называется: What is it called?'],
+  [/\bwhat (you|they|we) (do|like|want|think|need|eat|study)\b/gi, (m, p, v) => `what do ${p} ${v}`, 'В вопросе нужен do: What do you do?'],
+  [/\bwhere (you|they|we) (live|work|study|go)\b/gi, (m, p, v) => `where do ${p} ${v}`, 'В вопросе нужен do: Where do you live?'],
+  [/\bi am (work|live|study|go|like|want|have|think|know|learn|play|read|speak)\b/gi, (m, v) => `I ${v}`, 'Am и обычный глагол вместе не ставят: I work или I am working.'],
+  [/\bi am (work|live|study|learn)ing (as|in|at) .{3,30} (since|for)\b/gi, null, ''],
+  [/\bi didn't (\w+ed)\b/gi, (m, v) => `I didn't ${v.replace(/(?:([^e])ed|ed)$/, '$1')}`, 'После didn’t глагол в начальной форме.'],
+  [/\bi was (born|there|here)\b/gi, null, ''], [/\bi born\b/gi, 'I was born', 'Я родился: I was born.'],
+  [/\bi was (go|work|live|study|see|play)\b/gi, (m, v) => `I ${({ go: 'went', work: 'worked', live: 'lived', study: 'studied', see: 'saw', play: 'played' })[v.toLowerCase()]}`, 'Прошедшее время без was: I went, I worked.'],
+  [/\bi (yesterday|usually|always) (go|goes) to (\w+) yesterday\b/gi, null, ''],
+  [/\byesterday i (go|work|see|buy|eat|meet|watch|play|read|come|make|do|have)\b/gi, (m, v) => `yesterday I ${({ go: 'went', work: 'worked', see: 'saw', buy: 'bought', eat: 'ate', meet: 'met', watch: 'watched', play: 'played', read: 'read', come: 'came', make: 'made', do: 'did', have: 'had' })[v.toLowerCase()]}`, 'Вчера: глагол в прошедшем времени.'],
+  [/\b(there is|there's) (many|two|three|four|five|six|a lot of people|people|some people)\b/gi, (m, a, b) => `there are ${b}`, 'Когда предметов много: there are.'],
+  [/\bone of (my|the|our) (best |favourite |favorite |biggest |main )?(friend|problem|reason|city|book|film|thing|student|teacher|subject|country|brother|sister)\b/gi, (m, a, b, c) => `one of ${a} ${b || ''}${c.endsWith('y') && c !== 'way' ? c.slice(0, -1) + 'ies' : c + 's'}`, 'Один из многих: one of my friends.'],
+  [/\b(many|few|several|two|three|four|five|six|seven|eight|nine|ten) (friend|book|year|day|language|problem|brother|sister|student|car|child|person|man|woman|month|week|hour|time|thing|reason|country|city)\b/gi, (m, n, w) => `${n} ${({ child: 'children', person: 'people', man: 'men', woman: 'women', country: 'countries', city: 'cities' })[w.toLowerCase()] || w + 's'}`, 'Когда предметов много, нужно -s.'],
+  [/\bmuch (friends|people|books|problems|cars|students|things|children|times|languages|countries|cities)\b/gi, (m, w) => `many ${w}`, 'С тем, что можно посчитать: many.'],
+  [/\bmany (money|time|water|work|information|homework|traffic|food)\b/gi, (m, w) => `a lot of ${w}`, 'С тем, что нельзя посчитать: much или a lot of.'],
+  [/\bon english\b/gi, 'in English', 'На английском: in English.'], [/\bspeak on (english|russian|uzbek)\b/gi, (m, l) => `speak ${l}`, 'Говорить на языке: speak English, без предлога.'],
+  [/\bin internet\b/gi, 'on the Internet', 'В интернете: on the Internet.'], [/\bon the (?:street)\b/gi, null, ''], [/\bon the picture\b/gi, 'in the picture', 'На картинке: in the picture.'], [/\bin (the )?university\b/gi, null, ''],
+  [/\b(a) ([aeio]\w+)\b/g, (m, a, w) => /^(one|once|uni|use|usu|eur|u)/i.test(w) ? m : `an ${w}`, 'Перед гласным звуком: an.'],
+  [/\b(an) ([bcdfgjklmnpqrstvwxyz]\w+)\b/g, (m, a, w) => /^(mba|x-ray|s\b)/i.test(w) ? m : `a ${w}`, 'Перед согласным звуком: a.'],
+  [/\bi have (?:a )?(\d+|two|three|four) (?:brother|sister)\b/gi, null, ''],
+  [/\b(i|we|they) (has)\b/gi, (m, p) => `${p} have`, 'С I, we, they: have.'], [/\b(he|she) have\b/gi, (m, p) => `${p} has`, 'С he и she: has.'],
+  [/\bi is\b|\bi are\b/gi, 'I am', 'Я: I am.'], [/\b(we|they|you) is\b/gi, (m, p) => `${p} are`, 'С we, they, you: are.'],
+  [/\bin (nowadays)\b/gi, 'nowadays', 'Nowadays без предлога.'], [/\bdespite of\b/gi, 'despite', 'Despite без of, или in spite of.'], [/\balthough (.{4,60}?),? but\b/gi, (m, x) => `although ${x},`, 'Although и but вместе не ставят.'], [/\bbecause (.{4,60}?),? so\b/gi, (m, x) => `because ${x},`, 'Because и so вместе не ставят.'],
+  [/\bthe most of people\b|\bmost of people\b/gi, 'most people', 'Большинство людей: most people.'], [/\ball peoples?\b/gi, 'everybody', 'Все: everybody.'], [/\bevery (days|years|people|students)\b/gi, (m, w) => w.toLowerCase() === 'people' ? 'every person' : `every ${w.slice(0, -1)}`, 'После every единственное число.'],
+  [/\bi want that (you|he|she|they) (\w+)/gi, (m, p, v) => `I want ${({ he: 'him', she: 'her', they: 'them' })[p.toLowerCase()] || p} to ${v}`, 'Я хочу, чтобы ты…: I want you to…'],
+  [/\bi'm interesting in\b|\bi am interesting in\b/gi, "I'm interested in", 'Мне интересно: I’m interested. Interesting о самой вещи.'], [/\bi(?:'m| am) (boring)\b/gi, "I'm bored", 'Мне скучно: I’m bored. Boring значит «я скучный».'], [/\bi(?:'m| am) (exciting|surprising|disappointing|tiring)\b/gi, (m, w) => `I'm ${({ exciting: 'excited', surprising: 'surprised', disappointing: 'disappointed', tiring: 'tired' })[w.toLowerCase()]}`, 'О своих чувствах форма на -ed.'],
+  [/\blook forward to (meet|see|hear|visit|work|study)\b/gi, (m, v) => `look forward to ${v}ing`, 'Look forward to и дальше форма на -ing.'], [/\b(enjoy|finish|avoid|mind|suggest|practise|practice) to (\w+)/gi, (m, a, v) => `${a} ${/e$/.test(v) && !/ee$/.test(v) ? v.slice(0, -1) : v}ing`, 'После этого глагола форма на -ing.'], [/\bwant (go|be|see|buy|learn|study|have|become|do|speak|eat|visit)\b/gi, (m, v) => `want to ${v}`, 'После want нужно to.'], [/\bgood (morning|evening) (teacher)\b/gi, null, ''],
+  [/\bprofession is (a )?(teacher|doctor|engineer|driver)\b/gi, null, ''], [/\bi am (teacher|doctor|student|engineer|driver|programmer|manager|nurse|lawyer|economist|accountant|pupil|cook|seller)\b/gi, (m, w) => `I am ${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`, 'Перед профессией нужен артикль: I am a teacher.'], [/\b(he|she) is (teacher|doctor|student|engineer|driver|programmer|manager|nurse|lawyer|economist|accountant|cook)\b/gi, (m, p, w) => `${p} is ${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`, 'Перед профессией нужен артикль: she is a doctor.'],
+  [/\bsuch (beautiful|good|big|nice|great|interesting|difficult) (day|book|city|film|idea|person|place|job|problem)\b/gi, (m, a, n) => `such ${/^[aeiou]/i.test(a) ? 'an' : 'a'} ${a} ${n}`, 'Такой хороший день: such a good day.'], [/\bhow much (friends|people|books|brothers|sisters|children|students|cars|times|days|years)\b/gi, (m, w) => `how many ${w}`, 'Сколько штук: how many.'],
+  [/\bgo to shopping\b/gi, 'go shopping', 'Ходить за покупками: go shopping.'], [/\bgo (to )?swim\b/gi, 'go swimming', 'Ходить плавать: go swimming.'], [/\bin (the )?weekend\b/gi, 'at the weekend', 'В выходные: at the weekend.'], [/\bit depends\b/gi, null, ''], [/\bi think no\b/gi, "I don't think so", 'Думаю, нет: I don’t think so.'], [/\bi think yes\b/gi, 'I think so', 'Думаю, да: I think so.'], [/\bthanks god\b/gi, 'thank God', 'Слава богу: thank God.']
+];
+/* returns [{from,to,why,i}] for a text, no more than max */
+B.check = (text, max = 99) => {
+  const o = [], used = [];
+  for (const [re, to, why] of R) {
+    if (to === null) continue; re.lastIndex = 0; let m; const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    while ((m = g.exec(text)) && o.length < 60) { if (used.some(([a, b]) => m.index < b && m.index + m[0].length > a)) continue; const t = cap(m[0], typeof to === 'function' ? to(...m) : to); if (t.toLowerCase() === m[0].toLowerCase()) continue; used.push([m.index, m.index + m[0].length]); o.push({ from: m[0], to: t, why, i: m.index }); if (!m[0].length) g.lastIndex++ }
+  }
+  return o.sort((a, b) => a.i - b.i).slice(0, max);
+};
+})();
